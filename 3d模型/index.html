@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GLTF / GLB 模型展示 · 手势</title>
+  <style>
+    :root {
+      --bg: #0f1218;
+      --panel: #171b24;
+      --text: #e8eaf0;
+      --muted: #8b93a7;
+      --accent: #6ea8fe;
+      --border: #2a3142;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    header h1 {
+      font-size: 1.15rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    header p {
+      margin-top: 0.35rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+      max-width: 62rem;
+      line-height: 1.45;
+    }
+    .toolbar {
+      margin-top: 0.75rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+      align-items: center;
+    }
+    .toolbar button {
+      background: var(--accent);
+      color: #0a0c10;
+      border: none;
+      padding: 0.45rem 0.9rem;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .toolbar button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .toolbar button.secondary {
+      background: #2a3142;
+      color: var(--text);
+    }
+    #gesture-status {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .model-tabs {
+      display: inline-flex;
+      gap: 2px;
+      padding: 3px;
+      background: #0f1218;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .model-tabs button.tab {
+      background: transparent;
+      color: var(--muted);
+      padding: 0.4rem 0.95rem;
+      border-radius: 6px;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+    }
+    .model-tabs button.tab:hover {
+      color: var(--text);
+    }
+    .model-tabs button.tab.active {
+      background: var(--accent);
+      color: #0a0c10;
+    }
+    .model-tabs span.hint {
+      font-size: 0.7rem;
+      color: var(--muted);
+      align-self: center;
+      padding: 0 0.35rem;
+      font-family: ui-monospace, monospace;
+    }
+    .main-view {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--bg);
+    }
+    .main-view .bar {
+      padding: 0.6rem 1rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .viewport {
+      flex: 1;
+      position: relative;
+      min-height: 420px;
+    }
+    .viewport canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    .loading {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 18, 24, 0.85);
+      font-size: 0.9rem;
+      color: var(--muted);
+      z-index: 2;
+      transition: opacity 0.25s ease;
+    }
+    .loading.done { opacity: 0; pointer-events: none; }
+    #cam-preview-wrap {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      width: 200px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+      z-index: 30;
+      background: #000;
+      display: none;
+    }
+    #cam-preview-wrap.active { display: block; }
+    #cam-preview-wrap video {
+      display: block;
+      width: 100%;
+      height: auto;
+      transform: scaleX(-1);
+      vertical-align: middle;
+    }
+    #cam-preview-wrap .cam-label {
+      font-size: 0.65rem;
+      color: var(--muted);
+      padding: 4px 8px;
+      background: rgba(15, 18, 24, 0.92);
+      border-top: 1px solid var(--border);
+    }
+    footer {
+      padding: 0.75rem 1.25rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <h1>3D 模型预览 · 摄像头手势</h1>
+    <p>
+      同一时间只显示一个模型，可在顶部切换。<strong>手势</strong>（需开摄像头）：手掌<strong>左右移动</strong>→模型绕<strong>Y 轴</strong>转；
+      <strong>上下移动</strong>→绕<strong>X 轴</strong>转；<strong>转动手腕</strong>（手掌方向改变）→绕<strong>Z 轴</strong>平面旋转（顺/逆时针）。每帧<strong>仅执行旋转量最大的方向</strong>（单轴主导）。手<strong>靠近/远离</strong>摄像头→<strong>缩放</strong>模型。
+      <strong>鼠标</strong>仍用于视角环绕（Orbit）与滚轮远近。模型<strong>几何中心</strong>会对齐相机瞄准点，保持在画面正中。
+      <strong>握拳</strong>暂停手势操作，<strong>张开手掌</strong>后继续。
+    </p>
+    <div class="toolbar">
+      <div class="model-tabs" role="tablist" aria-label="选择模型">
+        <button type="button" class="tab active" role="tab" id="tab-0" data-index="0" aria-selected="true">模型 A</button>
+        <span class="hint">model1.glb</span>
+        <button type="button" class="tab" role="tab" id="tab-1" data-index="1" aria-selected="false">模型 B</button>
+        <span class="hint">model2.glb</span>
+      </div>
+      <button type="button" id="btn-cam-start">开启摄像头与手势</button>
+      <button type="button" id="btn-cam-stop" class="secondary" disabled>关闭</button>
+      <span id="gesture-status">摄像头未开启</span>
+    </div>
+  </header>
+
+  <div class="main-view">
+    <div class="bar">
+      <span style="font-size:0.8rem;color:var(--muted);">当前：</span>
+      <strong id="current-label">模型 A</strong>
+      <span style="font-size:0.75rem;color:var(--muted);font-family:ui-monospace,monospace;" id="current-file">models/model1.glb</span>
+    </div>
+    <div id="viewport" class="viewport">
+      <div class="loading" id="loading-overlay">加载模型…</div>
+    </div>
+  </div>
+
+  <div id="cam-preview-wrap" aria-hidden="true">
+    <video id="cam-video" playsinline muted></video>
+    <div class="cam-label">摄像头预览（镜像）</div>
+  </div>
+
+  <footer>本地预览：在项目目录运行 <code>npx serve .</code>（需 HTTP）。首次使用请允许浏览器访问摄像头。</footer>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+
+    const MODELS = [
+      { label: "模型 A", file: "models/model1.glb" },
+      { label: "模型 B", file: "models/model2.glb" },
+    ];
+
+    const MP_VER = "0.10.14";
+    const WASM_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/wasm`;
+    const HAND_MODEL =
+      "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+    let mainViewer = null;
+    const modelRoots = [];
+    let activeIndex = 0;
+    let loadsPending = MODELS.length;
+
+    let handLandmarker = null;
+    let videoEl = null;
+    let stream = null;
+    let gestureReady = false;
+    /** 与视频帧同步：避免同一画面用 performance.now 连跑多次导致 MediaPipe 漂移 */
+    let lastDetectVideoTime = -1;
+    let lastDetectTsMono = 0;
+    /** 握拳暂停 / 张手操作（滞回避免抖动） */
+    let gesturePalmOperating = false;
+    /** 手腕归一化坐标上一帧（左右→绕 Y，上下→绕 X） */
+    let lastWristNorm = null;
+    /** 手掌在画面上的跨度（靠近镜头会变大）→ 缩放 */
+    let filtHandSpan = null;
+    let lastHandSpan = null;
+    /** 手掌角度（手腕旋转 → 模型Z轴平面旋转 顺时针/逆时针） */
+    let lastHandAngle = null;
+    let filtHandAngle = 0;
+
+    const _boxCenter = new THREE.Vector3();
+    const _targetDelta = new THREE.Vector3();
+
+    const statusEl = document.getElementById("gesture-status");
+    const btnStart = document.getElementById("btn-cam-start");
+    const btnStop = document.getElementById("btn-cam-stop");
+    const camWrap = document.getElementById("cam-preview-wrap");
+    const loadingOverlay = document.getElementById("loading-overlay");
+    const currentLabel = document.getElementById("current-label");
+    const currentFile = document.getElementById("current-file");
+
+    /** 手腕到各关节在画面上的最大距离：手凑近镜头时变大，用作「前后」近似 */
+    function handScreenSpan(lm) {
+      const wx = lm[0].x;
+      const wy = lm[0].y;
+      let maxd = 0;
+      for (let i = 1; i < lm.length; i++) {
+        const d = Math.hypot(lm[i].x - wx, lm[i].y - wy);
+        if (d > maxd) maxd = d;
+      }
+      return maxd;
+    }
+
+    /** 食指根到手腕距离作尺度；四指尖到手腕平均距离 / 该尺度 → 张手偏大、握拳偏小 */
+    function fingerExtensionRatio(lm) {
+      const w = lm[0];
+      const base = Math.hypot(lm[5].x - w.x, lm[5].y - w.y) + 1e-5;
+      const tips = [8, 12, 16, 20];
+      let sum = 0;
+      for (const i of tips) {
+        sum += Math.hypot(lm[i].x - w.x, lm[i].y - w.y);
+      }
+      return sum / 4 / base;
+    }
+
+    const PALM_OPEN_ENTER = 1.62;
+    const PALM_OPEN_EXIT = 1.38;
+
+    const GESTURE_SENS_Y = Math.PI * 3.2;
+    const GESTURE_SENS_X = Math.PI * 3.2;
+    const GESTURE_SENS_Z = Math.PI * 1.8;
+    const HAND_ANGLE_LERP = 0.4;
+    const SPAN_LERP = 0.50;
+    const SCALE_RATIO_CLAMP = { min: 0.85, max: 1.15 };
+    const GESTURE_SCALE_MIN = 0.12;
+    const GESTURE_SCALE_MAX = 10;
+
+    function resetGestureFilters() {
+      lastWristNorm = null;
+      filtHandSpan = null;
+      lastHandSpan = null;
+      lastHandAngle = null;
+      filtHandAngle = 0;
+    }
+
+    function resetGesturePipeline() {
+      gesturePalmOperating = false;
+      resetGestureFilters();
+      lastDetectVideoTime = -1;
+      lastDetectTsMono = 0;
+    }
+
+    function applyHandGestures() {
+      if (!gestureReady || !handLandmarker || !videoEl || videoEl.readyState < 2 || !mainViewer) return;
+
+      const vt = videoEl.currentTime;
+      if (lastDetectVideoTime >= 0 && Math.abs(vt - lastDetectVideoTime) < 1e-4) {
+        return;
+      }
+      lastDetectVideoTime = vt;
+
+      let tMs = vt * 1000;
+      if (tMs <= lastDetectTsMono) tMs = lastDetectTsMono + 0.5;
+      lastDetectTsMono = tMs;
+
+      const res = handLandmarker.detectForVideo(videoEl, tMs);
+      const marks = res.landmarks;
+      if (!marks || marks.length === 0) {
+        gesturePalmOperating = false;
+        resetGestureFilters();
+        statusEl.textContent = "摄像头已开 · 未检测到手";
+        return;
+      }
+
+      const lm = marks[0];
+      const wristRaw = lm[0];
+      const handAngleRaw = Math.atan2(lm[9].y - wristRaw.y, lm[9].x - wristRaw.x);
+
+      const extRatio = fingerExtensionRatio(lm);
+      if (!gesturePalmOperating) {
+        if (extRatio >= PALM_OPEN_ENTER) gesturePalmOperating = true;
+      } else if (extRatio <= PALM_OPEN_EXIT) {
+        gesturePalmOperating = false;
+      }
+
+      if (!gesturePalmOperating) {
+        resetGestureFilters();
+        statusEl.textContent = "握拳 · 手势暂停（张开手掌后操作）";
+        return;
+      }
+
+      const root = modelRoots[activeIndex];
+      if (!root || !root.userData.gestureBaseScale) return;
+
+      const spanRaw = handScreenSpan(lm);
+      if (filtHandSpan == null) filtHandSpan = spanRaw;
+      else filtHandSpan = THREE.MathUtils.lerp(filtHandSpan, spanRaw, SPAN_LERP);
+
+      if (lastWristNorm) {
+        const dx = wristRaw.x - lastWristNorm.x;
+        const dy = wristRaw.y - lastWristNorm.y;
+
+        let dAngle = 0;
+        if (lastHandAngle == null) {
+          filtHandAngle = handAngleRaw;
+        } else {
+          filtHandAngle = THREE.MathUtils.lerp(filtHandAngle, handAngleRaw, HAND_ANGLE_LERP);
+          dAngle = filtHandAngle - lastHandAngle;
+          if (dAngle > Math.PI) dAngle -= Math.PI * 2;
+          else if (dAngle < -Math.PI) dAngle += Math.PI * 2;
+        }
+
+        const ry = Math.abs(dx * GESTURE_SENS_Y);
+        const rx = Math.abs(dy * GESTURE_SENS_X);
+        const rz = Math.abs(dAngle * GESTURE_SENS_Z);
+        const maxR = Math.max(ry, rx, rz);
+
+        root.rotation.order = "YXZ";
+
+        if (maxR > 0 && maxR === ry) {
+          root.rotation.y -= dx * GESTURE_SENS_Y;
+        } else if (maxR > 0 && maxR === rx) {
+          root.rotation.x += dy * GESTURE_SENS_X;
+          root.rotation.x = THREE.MathUtils.clamp(
+            root.rotation.x,
+            -Math.PI / 2 + 0.02,
+            Math.PI / 2 - 0.02
+          );
+        } else if (maxR > 0 && lastHandAngle != null) {
+          root.rotation.z -= dAngle * GESTURE_SENS_Z;
+        }
+
+        lastHandAngle = filtHandAngle;
+      }
+
+      if (lastHandSpan != null && filtHandSpan > 1e-6 && lastHandSpan > 1e-6) {
+        let ratio = filtHandSpan / lastHandSpan;
+        ratio = THREE.MathUtils.clamp(ratio, SCALE_RATIO_CLAMP.min, SCALE_RATIO_CLAMP.max);
+        root.userData.gestureScaleFactor *= ratio;
+        root.userData.gestureScaleFactor = THREE.MathUtils.clamp(
+          root.userData.gestureScaleFactor,
+          GESTURE_SCALE_MIN,
+          GESTURE_SCALE_MAX
+        );
+        root.scale
+          .copy(root.userData.gestureBaseScale)
+          .multiplyScalar(root.userData.gestureScaleFactor);
+      }
+      lastHandSpan = filtHandSpan;
+
+      lastWristNorm = { x: wristRaw.x, y: wristRaw.y };
+      statusEl.textContent = "手势：单轴主导 · 左右→绕Y · 上下→绕X · 转腕→绕Z · 远近→缩放";
+    }
+
+    async function startCamera() {
+      statusEl.textContent = "正在请求摄像头与加载模型…";
+      btnStart.disabled = true;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "user",
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30, max: 30 },
+          },
+          audio: false,
+        });
+        videoEl = document.getElementById("cam-video");
+        videoEl.srcObject = stream;
+        await videoEl.play();
+
+        const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+        const handOpts = (delegate) => ({
+          baseOptions: {
+            modelAssetPath: HAND_MODEL,
+            delegate,
+          },
+          runningMode: "VIDEO",
+          numHands: 1,
+          minHandDetectionConfidence: 0.65,
+          minHandPresenceConfidence: 0.55,
+          minTrackingConfidence: 0.65,
+        });
+        try {
+          handLandmarker = await HandLandmarker.createFromOptions(vision, handOpts("GPU"));
+        } catch (e) {
+          console.warn("HandLandmarker GPU 回退到 CPU", e);
+          handLandmarker = await HandLandmarker.createFromOptions(vision, handOpts("CPU"));
+        }
+
+        gestureReady = true;
+        camWrap.classList.add("active");
+        camWrap.setAttribute("aria-hidden", "false");
+        btnStop.disabled = false;
+        statusEl.textContent = "手势就绪";
+      } catch (e) {
+        console.error(e);
+        statusEl.textContent = "无法开启摄像头或加载手势模型：" + (e && e.message ? e.message : e);
+        btnStart.disabled = false;
+        stopCamera();
+      }
+    }
+
+    function stopCamera() {
+      gestureReady = false;
+      handLandmarker = null;
+      resetGesturePipeline();
+      if (videoEl) {
+        videoEl.pause();
+        videoEl.srcObject = null;
+        videoEl = null;
+      }
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+      camWrap.classList.remove("active");
+      camWrap.setAttribute("aria-hidden", "true");
+      btnStart.disabled = false;
+      btnStop.disabled = true;
+      statusEl.textContent = "摄像头已关闭";
+    }
+
+    btnStart.addEventListener("click", startCamera);
+    btnStop.addEventListener("click", stopCamera);
+
+    /** 使模型世界包围盒中心与 OrbitControls.target 重合，视觉上始终在画面正中（围绕该点旋转相机） */
+    function alignActiveModelCenterToTarget() {
+      if (!mainViewer) return;
+      const root = modelRoots[activeIndex];
+      if (!root || !root.visible) return;
+      const box = new THREE.Box3().setFromObject(root);
+      if (box.isEmpty()) return;
+      const center = box.getCenter(_boxCenter);
+      _targetDelta.subVectors(mainViewer.controls.target, center);
+      root.position.add(_targetDelta);
+    }
+
+    function frameObject(camera, controls, object) {
+      const box = new THREE.Box3().setFromObject(object);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z, 1e-6);
+      const dist = maxDim * 1.8;
+      controls.target.copy(center);
+      camera.position.set(center.x + dist * 0.35, center.y + dist * 0.25, center.z + dist);
+      camera.near = Math.max(maxDim / 2000, 0.001);
+      camera.far = maxDim * 200;
+      controls.minDistance = maxDim * 0.08;
+      controls.maxDistance = maxDim * 40;
+      camera.updateProjectionMatrix();
+      controls.update();
+    }
+
+    function updateTabs(index) {
+      document.querySelectorAll(".model-tabs button.tab").forEach((btn) => {
+        const i = Number(btn.dataset.index);
+        const on = i === index;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      currentLabel.textContent = MODELS[index].label;
+      currentFile.textContent = MODELS[index].file;
+    }
+
+    function setActiveModel(index) {
+      if (!mainViewer || index === activeIndex) return;
+      if (index < 0 || index >= modelRoots.length || !modelRoots[index]) return;
+      activeIndex = index;
+      modelRoots.forEach((root, i) => {
+        root.visible = i === index;
+      });
+      frameObject(mainViewer.camera, mainViewer.controls, modelRoots[index]);
+      updateTabs(index);
+      resetGestureFilters();
+    }
+
+    function initScene(container) {
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0f1218);
+
+      const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 5000);
+      camera.position.set(2, 1.5, 3);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1;
+      container.appendChild(renderer.domElement);
+
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x222233, 1.1);
+      scene.add(hemi);
+      const dir = new THREE.DirectionalLight(0xffffff, 1.35);
+      dir.position.set(4, 8, 6);
+      scene.add(dir);
+      const fill = new THREE.DirectionalLight(0xaaccff, 0.35);
+      fill.position.set(-5, 2, -4);
+      scene.add(fill);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableRotate = true;
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+
+      function onResize() {
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      }
+      onResize();
+      window.addEventListener("resize", onResize);
+
+      mainViewer = { controls, camera, renderer, scene };
+    }
+
+    const container = document.getElementById("viewport");
+    initScene(container);
+
+    const loader = new GLTFLoader();
+    MODELS.forEach((spec, index) => {
+      loader.load(
+        spec.file,
+        (gltf) => {
+          const root = gltf.scene;
+          root.visible = index === 0;
+          root.rotation.order = "YXZ";
+          root.userData.gestureBaseScale = root.scale.clone();
+          root.userData.gestureScaleFactor = 1;
+          mainViewer.scene.add(root);
+          modelRoots[index] = root;
+          loadsPending -= 1;
+          if (loadsPending === 0) {
+            loadingOverlay.classList.add("done");
+            const root = modelRoots[activeIndex];
+            if (root) frameObject(mainViewer.camera, mainViewer.controls, root);
+          }
+        },
+        undefined,
+        (err) => {
+          console.error(err);
+          loadsPending -= 1;
+          loadingOverlay.textContent = "加载失败：请用本地 HTTP 服务打开（不能 file://）";
+          if (loadsPending === 0) loadingOverlay.classList.add("done");
+        }
+      );
+    });
+
+    document.querySelectorAll(".model-tabs button.tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setActiveModel(Number(btn.dataset.index));
+      });
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      applyHandGestures();
+      if (mainViewer) {
+        alignActiveModelCenterToTarget();
+        mainViewer.controls.update();
+        mainViewer.renderer.render(mainViewer.scene, mainViewer.camera);
+      }
+    }
+    animate();
+  </script>
+</body>
+</html>
